@@ -1,5 +1,4 @@
 import {Connection, PublicKey, Transaction} from "@solana/web3.js";
-import * as anchor from "@project-serum/anchor";
 
 export const enum ProgramDerivedAddressSeed {
     G_SOL_MINT_AUTHORITY = "gsol_mint_authority",

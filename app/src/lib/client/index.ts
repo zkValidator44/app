@@ -1,15 +1,15 @@
-import {GreenStake} from "../../target/types/green_stake";
+import {GreenStake, IDL} from "./types/green_stake";
 import * as anchor from "@project-serum/anchor";
 import {AnchorProvider, Program, utils} from "@project-serum/anchor";
 import {Keypair, PublicKey, SystemProgram, TokenAmount, Transaction} from "@solana/web3.js";
-import {confirm, findGSolMintAuthority, findMSolTokenAccountAuthority, GreenStakeConfig, logKeys} from "../util";
+import {confirm, findGSolMintAuthority, findMSolTokenAccountAuthority, GreenStakeConfig, logKeys} from "./util";
 import {Marinade, MarinadeConfig, MarinadeState} from "@marinade.finance/marinade-ts-sdk";
 import {ASSOCIATED_TOKEN_PROGRAM_ID, Token, TOKEN_PROGRAM_ID} from "@solana/spl-token";
 import BN from "bn.js";
 
 const setUpAnchor = () => {
     // Configure the client to use the local cluster.
-    const provider = anchor.AnchorProvider.env();
+    const provider = AnchorProvider.env();
     anchor.setProvider(provider);
 
     return provider
@@ -21,20 +21,26 @@ export type Balance = {
     msolPrice: number
 }
 
+const PROGRAM_ID = new PublicKey("gStMmPPFUGhmyQE8r895q28JVW9JkvDepNu2hTg1f4p")
+
 export class GreenStakeClient {
     readonly program: Program<GreenStake>;
-    config: GreenStakeConfig;
+    config: GreenStakeConfig | undefined;
 
     // TODO make private once all functions are moved in here
-    marinade: Marinade;
-    marinadeState: MarinadeState;
+    marinade: Marinade | undefined;
+    marinadeState: MarinadeState | undefined;
 
     // TODO move to config?
     readonly staker: PublicKey;
-    stakerGSolTokenAccount: PublicKey;
+    stakerGSolTokenAccount: PublicKey | undefined;
 
     private constructor(readonly provider: AnchorProvider, readonly stateAddress: PublicKey) {
-        this.program = anchor.workspace.GreenStake as Program<GreenStake>;
+        this.program = new Program<GreenStake>(
+            IDL,
+            PROGRAM_ID,
+            provider
+        );
         this.staker = this.provider.publicKey;
     }
 
@@ -66,6 +72,8 @@ export class GreenStakeClient {
     }
 
     async createGSolTokenAccount(): Promise<string> {
+        if (!this.stakerGSolTokenAccount || !this.config) throw new Error("init not called");
+
         // give the staker a gSOL account
         const createATAInstruction = Token.createAssociatedTokenAccountInstruction(
             ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -78,12 +86,13 @@ export class GreenStakeClient {
         const createATAIx = new Transaction().add(createATAInstruction);
         return await this.provider.sendAndConfirm(createATAIx, []);
     }
-    
-    public async deposit(amount: BN): Promise<string> {
-        const stakerMsolTokenAccountAuthority = findMSolTokenAccountAuthority(this.config, this.staker)[0];
-        const msolAssociatedTokenAccountAddress = await utils.token.associatedAddress({ mint: this.marinadeState.mSolMintAddress, owner: stakerMsolTokenAccountAuthority })
 
-        const accounts = {
+    private async createMSolTokenAccount(
+        stakerMsolTokenAccountAuthority: PublicKey,
+        msolAssociatedTokenAccountAddress: PublicKey
+    ): Promise<string> {
+        if (!this.marinadeState || !this.marinade || !this.config) throw new Error("init not called");
+        const createMsolTokenAccountTransactionAccounts = {
             state: this.config.stateAddress,
             payer: this.provider.publicKey,
             authority: this.staker,
@@ -95,10 +104,28 @@ export class GreenStakeClient {
             associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
             rent: anchor.web3.SYSVAR_RENT_PUBKEY,
         };
-
         console.log("Create msol token account")
-        const createAccountsTransaction = await this.program.methods.createMsolTokenAccount().accounts(accounts).transaction();
-        await this.provider.sendAndConfirm(createAccountsTransaction, []);
+        const createAccountsTransaction = await this.program.methods.createMsolTokenAccount().accounts(createMsolTokenAccountTransactionAccounts).transaction();
+        return this.provider.sendAndConfirm(createAccountsTransaction, []);
+    }
+    
+    public async deposit(amount: BN): Promise<string> {
+        if (!this.marinadeState || !this.marinade || !this.config || !this.stakerGSolTokenAccount) throw new Error("init not called");
+
+        // TODO chain these so the user does not have to sign up to three txes
+        // Create the user's gsol token account if it does not exist
+        const gsolTokenAccount = await this.provider.connection.getAccountInfo(this.stakerGSolTokenAccount);
+        if (!gsolTokenAccount) {
+            await this.createGSolTokenAccount();
+        }
+
+        // Create the user's msol token account if it does not exist
+        const stakerMsolTokenAccountAuthority = findMSolTokenAccountAuthority(this.config, this.staker)[0];
+        const msolAssociatedTokenAccountAddress = await utils.token.associatedAddress({ mint: this.marinadeState.mSolMintAddress, owner: stakerMsolTokenAccountAuthority })
+        const msolTokenAccount = await this.provider.connection.getAccountInfo(msolAssociatedTokenAccountAddress);
+        if (!msolTokenAccount) {
+            await this.createMSolTokenAccount(stakerMsolTokenAccountAuthority, msolAssociatedTokenAccountAddress);
+        }
 
         console.log("Token account created. Depositing...")
 
@@ -109,6 +136,8 @@ export class GreenStakeClient {
     }
 
     public async withdraw(): Promise<string> {
+        if (!this.marinadeState || !this.marinade || !this.config) throw new Error("init not called");
+
         const stakerMsolTokenAccountAuthority = findMSolTokenAccountAuthority(this.config, this.staker)[0];
         const msolAssociatedTokenAccountAddress = await utils.token.associatedAddress({ mint: this.marinadeState.mSolMintAddress, owner: stakerMsolTokenAccountAuthority })
         const msolBalance = await this.provider.connection.getTokenAccountBalance(msolAssociatedTokenAccountAddress);
@@ -121,6 +150,8 @@ export class GreenStakeClient {
     }
 
     public async details() {
+        if (!this.marinadeState || !this.stakerGSolTokenAccount || !this.config) throw new Error("init not called");
+
         const lpMintInfo = await this.marinadeState.lpMint.mintInfo();
         const lpbalance = await this.provider.connection.getTokenAccountBalance(this.marinadeState.mSolLeg);
 
@@ -185,6 +216,7 @@ export class GreenStakeClient {
     }
 
     public async getBalance(): Promise<Balance> {
+        if (!this.marinadeState || !this.stakerGSolTokenAccount || !this.config) throw new Error("init not called");
         const depositedLamportsPromise = this.provider.connection.getTokenAccountBalance(this.stakerGSolTokenAccount);
 
         const stakerMsolTokenAccountAuthority = findMSolTokenAccountAuthority(this.config, this.staker)[0];
