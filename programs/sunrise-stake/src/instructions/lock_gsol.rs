@@ -1,14 +1,9 @@
-use crate::state::{EpochReportAccount, LockAccount, State};
-use crate::utils::seeds::{LOCK_ACCOUNT, EPOCH_REPORT_ACCOUNT, LOCK_TOKEN_ACCOUNT};
-use crate::utils::token::transfer_to;
-use crate::utils::{marinade, marinade::amount_to_be_deposited_in_liq_pool};
 use crate::error::ErrorCode;
+use crate::state::{EpochReportAccount, LockAccount, State};
+use crate::utils::seeds::{EPOCH_REPORT_ACCOUNT, LOCK_TOKEN_ACCOUNT};
+use crate::utils::token::transfer_to;
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::program_option::COption;
 use anchor_spl::token::{Mint, Token, TokenAccount};
-use marinade_cpi::program::MarinadeFinance;
-use marinade_cpi::State as MarinadeState;
-use std::ops::Deref;
 
 #[derive(Accounts, Clone)]
 #[instruction(lamports: u64)]
@@ -26,11 +21,10 @@ pub struct LockGSol<'info> {
     pub authority: Signer<'info>,
 
     #[account(
-    init,
-    space = LockAccount::SPACE,
-    seeds = [state.key().as_ref(), LOCK_ACCOUNT, authority.key().as_ref()],
-    bump,
-    payer = payer,
+    mut,
+    constraint = lock_account.owner == authority.key() @ ErrorCode::LockAccountIncorrectOwner,
+    constraint = lock_account.state_address == state.key() @ ErrorCode::LockAccountIncorrectState,
+    constraint = lock_account.start_epoch.is_none() @ ErrorCode::LockAccountAlreadyLocked,
     )]
     pub lock_account: Box<Account<'info, LockAccount>>,
 
@@ -42,10 +36,9 @@ pub struct LockGSol<'info> {
     pub source_gsol_account: Account<'info, TokenAccount>,
 
     #[account(
-    init,
+    mut,
     seeds = [state.key().as_ref(), LOCK_TOKEN_ACCOUNT, authority.key().as_ref()],
-    bump,
-    payer = payer,
+    bump, // TODO consider storing this in the lock account?
     token::mint = gsol_mint,
     token::authority = lock_account,
     )]
@@ -73,15 +66,12 @@ pub fn lock_gsol_handler(ctx: Context<LockGSol>, lamports: u64) -> Result<()> {
         &ctx.accounts.token_program,
     )?;
 
-    ctx.accounts.lock_account.state_address = ctx.accounts.state.key();
-    ctx.accounts.lock_account.start_epoch = ctx.accounts.clock.epoch;
-    ctx.accounts.lock_account.owner = ctx.accounts.authority.key();
-    ctx.accounts.lock_account.sunrise_yield_at_start = ctx
-        .accounts
-        .epoch_report_account
-        .extractable_yield
-        .checked_add(
-            ctx.accounts.epoch_report_account.extracted_yield
-        ).unwrap();
+    ctx.accounts.lock_account.start_epoch = Some(ctx.accounts.clock.epoch);
+    ctx.accounts.lock_account.updated_to_epoch = Some(ctx.accounts.clock.epoch);
+    ctx.accounts.lock_account.sunrise_yield_at_start =
+        ctx.accounts.epoch_report_account.all_extractable_yield();
+    ctx.accounts.lock_account.yield_accrued_by_owner = 0;
+    // TODO create or update NFT to 0:
+
     Ok(())
 }
