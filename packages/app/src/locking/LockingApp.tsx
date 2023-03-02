@@ -1,15 +1,18 @@
+import clx from "classnames";
 import { toSol, type Details } from "@sunrisestake/client";
 import { useCallback, useState, type FC } from "react";
-import { Button, LockForm, Panel, Spinner } from "../../common/components";
+import { Button, LockForm, Panel, Spinner } from "../common/components";
 import {
   NotificationType,
   notifyTransaction,
-} from "../../common/components/notifications";
-import { useSunriseStake } from "../../common/context/sunriseStakeContext";
-import { type SunriseClientWrapper } from "../../common/sunriseClientWrapper";
-import { solToLamports, toFixedWithPrecision } from "../../common/utils";
+} from "../common/components/notifications";
+import { useSunriseStake } from "../common/context/sunriseStakeContext";
+import { type SunriseClientWrapper } from "../common/sunriseClientWrapper";
+import { solToLamports, toFixedWithPrecision } from "../common/utils";
 
-const LockingApp: FC = () => {
+const LockingApp: FC<
+  { className?: string } & React.HTMLAttributes<HTMLElement>
+> = ({ className, ...rest }) => {
   const {
     client,
     details,
@@ -58,7 +61,13 @@ const LockingApp: FC = () => {
   }, [client]);
 
   return (
-    <div className="container mx-auto flex flex-col justify-start items-center">
+    <div
+      className={clx(
+        "container mx-auto flex flex-col justify-start items-center",
+        className
+      )}
+      {...rest}
+    >
       {!client && (
         <div className="flex flex-col items-center m-4">
           <h1 className="text-3xl text-center">Loading...</h1>
