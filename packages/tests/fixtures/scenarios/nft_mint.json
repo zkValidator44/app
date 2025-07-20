@@ -1,14 +1,14 @@
 {
-  "pubkey": "27CTW8NkU2YHAavDRuF43iBKUhXLGv1XMhDyhZrxw3jX",
+  "pubkey": "931TGnBHq9YdzAJVNyR4PzPD8sn98jmy6wQjhKpedM5m",
   "account": {
-    "lamports": 1023120,
+    "lamports": 1461600,
     "data": [
-      "1577VGZ5k4EAAAAAAAAAAAAA/w==",
+      "AQAAAHi9kus64Bx3FnpLQ+ncheOk0j4ERLfMWxwEP4B9J0oDAQAAAAAAAAAAAQEAAAB4vZLrOuAcdxZ6S0Pp3IXjpNI+BES3zFscBD+AfSdKAw==",
       "base64"
     ],
-    "owner": "SUNFT6ErsQvMcDzMcGyndq2P31wYCFs6G6WEcoyGkGc",
+    "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
     "executable": false,
     "rentEpoch": 18446744073709551615,
-    "space": 19
+    "space": 82
   }
 }
